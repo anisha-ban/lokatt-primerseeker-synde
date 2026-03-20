@@ -35,6 +35,11 @@ def complement_DNA(seq):
         new_seq[seq==2]=1
         new_seq[seq==3]=0
     return new_seq[::-1]
+
+def reverse_complement(dna):
+    complement = {'A': 'T', 'C': 'G', 'G': 'C', 'T': 'A', 'N': 'N'}
+    return ''.join([complement[base] for base in dna[::-1]])
+
 def seg_assembler(base_list,p=0.5,bia=0.25):
     base_list = [base for base in base_list if base is not None]
     T = len(base_list)
@@ -183,7 +188,9 @@ def transition_compute(Z_,K):
   print('done')
   return A
 ###############################################################################################
-def diffs(x,size=4):
+def diffs(x,size=4): 
+  # calculates absolute differences b/w medians of sliding windows of input signal x
+  # (I expect the final output to be a vector with spikes (high values) whenever a new base enters the pore)
   x = np.array(x)
   x_ = np.zeros((x.size-size+1,size))
   for i in range(size-1):
@@ -191,13 +198,18 @@ def diffs(x,size=4):
   x_[:,-1] = x[size-1:]
   means = np.median(x_,axis=1) #np.median most costly
   return np.abs(means[1:]-means[:-1])
+
+#"we use a log-logistic distribution for η with parameters estimated using linear
+#regression from the average number of large changes in the signal amplitude per
+#sample. At the same time, we choose the tail factor γ so that η(D) provides a rep-
+#resentative mean dwell time."
 def estimate_duration(signals,window_size=4,diff_thre=0.4):
   #signals = signals.reshape(-1)
   sig_len = len(signals)
   if sig_len>4096:
     signals = signals[(sig_len//2-1024):(sig_len//2+1024)]
   differences = diffs(signals,window_size)#median
-  duration = len(signals)/np.sum(differences>diff_thre)
+  duration = len(signals)/np.sum(differences>diff_thre) #avg duration?
   if duration > 20:
     duration = 20
   mu = 0.0927*duration+1.1454
@@ -206,8 +218,9 @@ def estimate_duration(signals,window_size=4,diff_thre=0.4):
   scale = 0.415
   x = np.arange(1,num).astype(float)
   log_z = (np.log(x)-loc)/scale
-  # return log-logistic ditributed duration
+  # return log-logistic distributed duration
   return np.exp((-np.log(scale)-loc+(1.-scale)*log_z-2*(np.log1p(np.exp(-np.abs(log_z))) + np.maximum(log_z, 0))))
+
 def normalize(x,op='standarlise'):
   if op=='normalize':
     x_min = np.min(x)

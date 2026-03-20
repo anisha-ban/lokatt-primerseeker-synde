@@ -1,0 +1,13 @@
+[
+    {
+        "read_id": "00048a0a-08af-41ef-bf9f-b6a26a8af897",
+        "reference_name": "NODE_20_length_79802_cov_49.351609",
+        "ref_start": 20643,
+        "ref_end": 30402,
+        "mapping_quality": 60,
+        "prim_start": 25497,
+        "fwd_primer": "CTGGAAAACATTGTTCGTAA",
+        "rev_primer": "AATCGCCCCCTGCCAGTCAA",
+        "lokatt_estimate_primer_start": 1409
+    }
+]

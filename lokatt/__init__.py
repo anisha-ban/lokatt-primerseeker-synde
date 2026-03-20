@@ -1,8 +1,18 @@
 from argparse import ArgumentDefaultsHelpFormatter, ArgumentParser
 import lokatt.gpu_beamsearch_opt as basecaller
+import lokatt.gpu_beam_primer_search_batch as primer_search
+import lokatt.gpu_beam_primer_search_batch_fak as primer_search_fak
+import lokatt.gpu_beam_decoder_batch as decoder
+import lokatt.gpu_beam_decoder_batch_fak as decoder_fak
+#import lokatt.gpu_beam_decoder_conv as decoder_cc
+#import lokatt.gpu_beam_decoder_marker as decoder_marker
+#import lokatt.gpu_beam_decoder_base as decoder_base
+#import lokatt.gpu_beamsearch_select_opt as basecaller_target
+#import lokatt.gpu_beam_primer_search_select as primer_search_target
+#import lokatt.gpu_beam_primer_search_select_fak as primer_search_target
 
-modules = [
-    'basecaller',]
+modules = ['basecaller', 'primer_search','primer_search_fak',
+           'decoder', 'decoder_fak']
 
 __version__ = '0.0.1'
 

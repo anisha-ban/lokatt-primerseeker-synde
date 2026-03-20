@@ -50,8 +50,8 @@ class Model_RESBi(tf.keras.Model):
     #self.embedding = tf.keras.layers.Embedding(self.output_dim,kmer2vec_embedding.shape[1],embeddings_initializer=keras.initializers.Constant(kmer2vec_embedding),trainable=False,)
     self.dense = tf.keras.layers.Dense(self.output_dim,activation=None,kernel_initializer=self.initializer)
   def call(self,x,training=0,temperature=1):
-    x = self.res1(x,training)
-    x = self.res2(x,training)
+    x = self.res1(x,training=training)
+    x = self.res2(x,training=training)
     #x = self.resx(x,training)
     x = self.dropout1(x, training=training)
     x,_,_,_,_ = self.bilstm1(x)
@@ -96,8 +96,16 @@ class Residual_block(tf.keras.layers.Layer):
     return output
 ######################################################################################
 if __name__ == '__main__':
+  block = Residual_block(channel=[32, 64, 32], initializer='he_normal')
+  test_input = tf.random.uniform((1, 4096, 1))  # Batch size = 1, time steps = 4096, features = 1
+  output = block(test_input)
+  print(f"Residual block output shape: {output.shape}")
+
+
   physical_devices = tf.config.list_physical_devices('GPU')
-  tf.config.set_visible_devices(physical_devices[1], 'GPU')
-  import pdb;pdb.set_trace()
+  tf.config.set_visible_devices(physical_devices[0], 'GPU')
+  #import pdb;pdb.set_trace()
   mymodel = Model_RESBi(5)
+  mymodel.summary()
   test = mymodel(np.random.rand(1,4096,1).astype(np.float32))
+  mymodel.summary()

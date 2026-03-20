@@ -23,5 +23,13 @@ from tensorflow.python.platform import resource_loader
 
 #import tensorflow as tf
 dnaseq_beam_module = load_library.load_op_library(resource_loader.get_path_to_datafile('dnaseq_beam.so'))
-#dnaseq_beam_module = tf.load_op_library('./dnaseq_beam.so')
+
 dnaseq_beam = dnaseq_beam_module.dnaseq_beam
+
+dnaseq_beam_primer_search = dnaseq_beam_module.dnaseq_beam_primer_search
+dnaseq_beam_primer_search_brute = dnaseq_beam_module.dnaseq_beam_primer_search_brute
+
+dnaseq_beam_decoder_conv = dnaseq_beam_module.dnaseq_beam_decoder_conv
+dnaseq_beam_decoder_marker = dnaseq_beam_module.dnaseq_beam_decoder_marker
+dnaseq_beam_decoder_conv_marker = dnaseq_beam_module.dnaseq_beam_decoder_conv_marker
+dnaseq_beam_decoder_base = dnaseq_beam_module.dnaseq_beam_decoder_base

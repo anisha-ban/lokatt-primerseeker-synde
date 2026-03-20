@@ -1,80 +1,90 @@
+# Lokatt: PrimerSeeker and Synde
 
-<img align="up" src="https://github.com/chunxxc/lokatt/blob/main/lokatt_paint.jpg" alt="drawing" width="400"> 
+- Forked from [lokatt](https://github.com/chunxxc/lokatt) by Xu et al. based on [1]
+- Presents the Lokatt-based implementations of two new algorithms based on the work `SynDe: Syndrome--guided Decoding of Raw Nanopore Reads` [Arxiv: ]
+- The `my-extension` branch of this repository includes these our novel algorithms PrimerSeeker and Synde.
+    - PrimerSeeker: a dedicated algorithm that locates the start of a primer in the raw read
+    - Synde: a solution for basecaller-decoder integration that performs convolutional decoding by performing a constrained beam search -  one that exploits the syndrome trellis representation of the concerned convolutional code. Its main advantage is that its complexity is independent of the memory of the convolutional code.
 
-# Lokatt: An open source HMM-DNN nanopore DNA basecaller
 
-## Installation
-### Install from source (recommended)
-It is recommemded to install the lokatt basecaller from source. This only requires the tensorflow\_op/dnaseq\_beam.so itself to be compiled beforehand.
 
-Inside this git directory:
+## Download and installation
+
+Tested in NGC container: "nvcr.io/nvidia/tensorflow:22.07-tf2-py3"
 ```bash
-TF_CFLAGS=( $(python3 -c 'import tensorflow as tf; print(" ".join(tf.sysconfig.get_compile_flags()))') )
-
-TF_LFLAGS=( $(python3 -c 'import tensorflow as tf; print(" ".join(tf.sysconfig.get_link_flags()))') )
-
-nvcc -std=c++11 -c -o ./lokatt/tensorflow_op/dnaseq_beam.cu.o ./lokatt/tensorflow_op/dnaseq_beam.cu ${TF_CFLAGS[@]} -D GOOGLE_CUDA=1 -x cu -Xcompiler -fPIC -O3 --use_fast_math -maxrregcount 32
-
-g++  -shared ./lokatt/tensorflow_op/dnaseq_beam.cc ./lokatt/tensorflow_op/dnaseq_beam.cu.o -o ./lokatt/tensorflow_op/dnaseq_beam.so -fPIC -I /usr/local/cuda/include/ -L /usr/local/cuda/lib64/ -lcudart ${TF_CFLAGS[@]} ${TF_LFLAGS[@]} -O2
-
-pip install -r requirements.txt
-
+git clone --recursive -b my-extension https://github.com/anisha-ban/lokatt-primerseeker-synde
+cd lokatt-primerseeker-synde/
+./install_lokatt.sh
 pip install ./
-
+cd ..
 ```
-### Install through pip package
-You can install Lokatt as a pre-compiled wheel file. Currently the basecaller only supports Tensorflow>2.8.0 and GPU with CUDA 12.2.
 
+
+Also run the following commands to compile the cpp files for convolutional encoding & decoding operations: (needed to run the Lokatt decoder)
 ```bash
-  python -m pip install ./dist/lokatt-0.1.0-py3-none-any.whl
+export FOLDER_PATH=lokatt/tensorflow_op/conv_code
+g++ -o $FOLDER_PATH/encode $FOLDER_PATH/encode.cpp -I $FOLDER_PATH/include/
+g++ $FOLDER_PATH/bcjr_decode.cpp -o $FOLDER_PATH/decode -I $FOLDER_PATH/include/
+g++ $FOLDER_PATH/bcjr_decode_primers.cpp -o $FOLDER_PATH/decode_prim -I $FOLDER_PATH/include/
+g++ $FOLDER_PATH/get_info_vec.cpp -o $FOLDER_PATH/get_info -I $FOLDER_PATH/include/
 ```
-However, after installing the package, you may still need to recompile tensorflow\_op/dnaseq\_beam.so to match your local CUDA. You will need to first locate the directory that lokatt was installed in, then run the first four commands from "Install from source". 
+
 ## Usage
-### Basecalling
-Use the following command to basecall fast5 files inside example\_fast5/ and generate output/meow.fasta with default Lokatt model
+
+- The original functionality (basecaller) are preserved and the information on the use of these functions can be found in `old-readme.md`.
+- Instructions on the usage of PrimerSeeker and SynDe are given below.
+
+### PrimerSeeker
+
+To set up primer search, we need
+- a fast5 file containing the raw reads we wish to scan
+- a JSON file that specifies in the respective (read id, primer) pairs.
+
+While searching for the primer, the module processes every raw read in overlapping segments of length `seg_length`. Use `-batch` to specify how many reads must be processed in parallel.
+
+Example usage:
 ```bash
-  lokatt basecaller -fast5 example_fast5/ -output output/ -batch 60 -name meow
+  lokatt primer_search -fast5 example_files/raw_data/FAR64318_97d55db5_97.fast5 \
+                       -json example_files/sim_targets/FAR64318_97d55db5_97.json \
+                       -output output/primer_analysis \
+                       -batch 50 -seg_length 4000
 ```
-## Repository Overview
-A quick overview of the folder structure of this template repository.
+
+Note that we use `primer_search_fak` when we feed as input, the HDF5 files created in [Chandak et al.'s repository](https://github.com/shubhamchandak94/nanopore_dna_storage).
+
+### Synde
+
+We implement CUDA kernels for decoding convolutional codes & marker codes. These kernels can be invoked with Lokatt modules that accept the following inputs:
+  - `-fast5`: a fast5 file
+  - `-bam`: corresponding bam file
+  - `-batch`: batch size
+  - `-name`: where simulation results must be stored
+  - `-payload_length`: specify the target payload length
+  - `-code`: to specify if you
+    - just want to basecall the payload `base`
+    - run a marker code: `marker`
+      - additionally specify `-n_marker` and `-marker`: marker interval and marker symbols
+    - run a convolutional code: `conv`
+      - additionally specify `-conv_json_file` to indicate where the file containing details about the parity check matrix is stored
+    - run a convolutional code + marker code: `conv+marker`
+      - additionally specify `-conv_json_file`, `-n_marker` and `-marker`
+      - to run the decoder for the convolutional code separately, use `conv+marker-sep`, specify `-conv_json_file`, `-n_marker` and `-marker` as before, and also add either `-dec bcjr` or `-dec stack` to indicate which decoder must be used
+
+
+Example usage:
 ```bash
-.
-├── dist
-│   ├── lokatt-0.1.0-py3-none-any.whl
-│   ├── lokatt-0.1.0.tar.gz
-├── example_fast5
-│   └── FAR64318_97d55db5_97.fast5
-│   └── Ecoli_illumina_contig.fasta
-├── LICENSE
-├── lokatt
-│   ├── __init__.py
-│   └── utils_dna.py
-│   ├── error_summary.py
-│   ├── gpu_beamsearch_opt.py
-│   ├── transition_5mer_ecoli.npy
-│   ├── model_2RES2BI512_resoriginal.py
-│   └── tensorflow_op
-│       ├── dnaseq_beam.cc
-│       ├── dnaseq_beam.cu
-│       ├── dnaseq_beam.cu.o
-│       ├── dnaseq_beam.h
-│       ├── dnaseq_beam_im.py
-│       ├── dnaseq_beam.o
-│       ├── dnaseq_beam.so
-│       └── __init__.py
-├── makefile
-├── MANIFEST.in
-├── model
-│   └── default
-│       ├── checkpoint
-│       ├── my_checkpoint.data-00000-of-00001
-│       └── my_checkpoint.index
-├── output
-│   ├── identities.png
-│   ├── lengths.png
-│   ├── moew.fasta
-│   └── moew_nosec.paf
-├── README.md
-├── requirements.txt
-└── setup.py
+  lokatt decoder -code base -fast5 example_files/raw_data/FAR64318_97d55db5_97.fast5 -bam example_files/alignments/FAR64318_97d55db5_97.sorted.bam -sim_list_json output/primer_analysis/FAR64318_97d55db5_97.json -batch 1 -name test_sim.json
 ```
+
+```bash
+  lokatt decoder -code base -fast5 example_files/raw_data/FAR64318_97d55db5_97.fast5 -bam example_files/alignments/FAR64318_97d55db5_97.sorted.bam -sim_list_json output/primer_analysis/FAR64318_97d55db5_97.json -batch 1 -name test_sim.json
+```
+
+```bash
+  lokatt decoder -code marker -n_marker 6 -marker AAC -fast5 fast5_dataset/FAR64318_97d55db5_97.fast5 -bam output/alignments/FAR64318_97d55db5_97.sorted.bam -sim_list_json output/primer_analysis/FAR64318_97d55db5_97.json -batch 1 -name test_sim.json
+```
+
+Note that we use `decoder_fak` when we feed as input, the HDF5 files created in [Chandak et al.'s repository](https://github.com/shubhamchandak94/nanopore_dna_storage).
+
+# References
+[1] X. Xu, N. Bhalla, P. Ståhl, and J. Jaldén, “Lokatt: a hybrid DNA nanopore basecaller with an explicit duration hidden Markov model and a residual LSTM network,” BMC Bioinformatics, vol. 24, no. 1, p. 461, Dec. 2023, doi: 10.1186/s12859-023-05580-x.

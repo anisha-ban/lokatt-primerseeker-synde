@@ -15,6 +15,8 @@ from .utils_dna import prepro_signal,base2num,seg_assembler, estimate_duration
 from .tensorflow_op.dnaseq_beam_im import dnaseq_beam
 from .model_2RES2BI512_resoriginal import Model_RESBi
 
+from ont_fast5_api.fast5_interface import get_fast5_file
+
 # parse keyboard inputs
 def str2bool(v):
   if v.lower() in ('yes', 'True','true', 't', 'y', '1'):
@@ -23,37 +25,42 @@ def str2bool(v):
     return False
   else:
     raise ArgumentTypeError('Boolean value expected.')
+
 def argparser():
   parser = ArgumentParser(formatter_class=ArgumentDefaultsHelpFormatter,add_help=False)
-  parser.add_argument('-output',default='output/',type=str,help='where to save fasta file')
+  parser.add_argument('-output',default='output/basecall/',type=str,help='where to save fasta file')
   parser.add_argument('-tf_weights','--tf_weights_path',default='lokatt/model/default/my_checkpoint',type=str,help='TF weights path default using lokatt/model/default/my_checkpoint')
   parser.add_argument('-kmer','--K',type = int,default = 5, help=argparse.SUPPRESS)
-  parser.add_argument('-name',default='meow',type=str,help='output fasta name') 
-#  parser.add_argument('-d','--device',default=0,type=int,help='which gpu to use, default 0')
+  #parser.add_argument('-name',default='meow',type=str,help='output fasta name')
+  #  parser.add_argument('-d','--device',default=0,type=int,help='which gpu to use, default 0')
   parser.add_argument('-batch',type=int,default=100,help='batch size, default 100')
   #parser.add_argument('-max_reads',type=int,default=-1,help='max reads, default all')
   parser.add_argument('-fast5','--fast5_path',default='',type=str,help='input path containing raw reads (fast5s)')
   parser.add_argument('-ll',type=str2bool,default=True,help=argparse.SUPPRESS)
   parser.add_argument('-norm_sig',type=str2bool,default=True,help=argparse.SUPPRESS)
-  
+
   parser.add_argument('-seg_length',type = int,default = 4096, help='length of signals used for one viterbi,default 4096')
   parser.add_argument('-stride',type=int,default=3800,help='stride for signal segments,default 3800, if set to -1 then no seg is used')
-  parser.add_argument('-beam',type=int,default=512,help='number of beams, default 512')  
+  parser.add_argument('-beam',type=int,default=512,help='number of beams, default 512')
   return parser
+
 def parse_arguments(sys_input):
   parser = argparser()
   return parser.parse_args(sys_input)
+
 def get_params(args):
   PARAMS = parse_arguments(args)
   if not PARAMS.output[-1]=='/':
     PARAMS.output += '/'
   return PARAMS
+
 ###########################################################
 def write_fasta(f,read_id,read_bases):
     f.write('>'+read_id+'\n')
     for i in range(len(read_bases)//80+1):
         f.write(read_bases[i*80:(i+1)*80])
         f.write('\n')
+
 def means_windowing(x,size=4):
   x = np.array(x)
   x_ = np.zeros((x.size-size+1,size))
@@ -62,6 +69,7 @@ def means_windowing(x,size=4):
   x_[:,-1] = x[size-1:]
   means = np.median(x_,axis=1)
   return means
+
 def diffs(x):
   x = np.array(x)
   diff = list()
@@ -69,9 +77,10 @@ def diffs(x):
     diff.append(np.abs(x[i+1]-x[i]))
   diff = np.array(diff)
   return diff
+
 def estimate_mu(signals,window_size=4,diff_thre=0.4):
   signals = signals.reshape(-1)
-  sig_means = means_windowing(signals,window_size)#median 
+  sig_means = means_windowing(signals,window_size)#median
   differences = diffs(sig_means)
   duration = len(signals)/np.sum(differences>diff_thre)
   if duration > 20:
@@ -95,8 +104,9 @@ def finish_fasta(output,batch_id,finished_id,f_output,assembler_percent,lock):
     bases_dict[batch_id[i]].append(temp_base)
   for i in range(len(finished_id)):
     read_bases = seg_assembler(bases_dict[finished_id[i]],p=assembler_percent)
+    print("108 read_bases: ", read_bases)
     total_bases += len(read_bases)
-    read_id = finished_id[i][5:]
+    read_id = finished_id[i]
     del bases_dict[finished_id[i]]
     with lock:
       f_output.write('>'+read_id+'\n')
@@ -104,18 +114,45 @@ def finish_fasta(output,batch_id,finished_id,f_output,assembler_percent,lock):
         f_output.write(read_bases[i*80:(i+1)*80])
         f_output.write('\n')
 
-  
+def finish_fasta_l(finished_id,f_output,assembler_percent,lock):
+  global total_bases
+  global base_dict
+  global PARAMS
+  global bases_dict
+
+  with lock:
+    f_output.write('>'+finished_id[0]+'\n')
+    f_output.write(bases_dict[finished_id[0]][0])
+    f_output.write('\n')
+    #print("written")
+
 ##########################################################
+
+# =============== TARGETED PRIMER SEARCH ==========================
+
+# Function to collect the output value indexed by seg_i
+def store_batch_output(prim_index, batch_output, lock):
+    global primer_match_scores
+    #print(f"\nbatch_output: {batch_output}\n")
+    with lock:  # Ensure that only one thread can modify the list at a time
+      for ii in range(batch_output.shape[0]):
+        primer_match_scores[prim_index[ii]] = float(batch_output[ii, 0].numpy())#batch_output[ii,0]
+
+# ===============================================================
+
 def main(args):
   global total_bases
   global base_dict
   global PARAMS
   global bases_dict
+
   PARAMS=args
+
   transition_probability = np.load(resource_loader.get_path_to_datafile('transition_5mer_ecoli.npy')).astype(np.float32)
   batch_size = PARAMS.batch
   seg_length = np.int32(PARAMS.seg_length)
   stride = np.int32(PARAMS.stride)
+
   assembler_percent = stride/seg_length
   duration = np.zeros([batch_size,16],dtype=np.float32)
   tail_factor = np.zeros([batch_size],dtype=np.float32)
@@ -123,7 +160,7 @@ def main(args):
   #max_reads = PARAMS.max_reads
   l_duration = np.zeros((16),dtype=np.float32)
   l_tail = 0.8
-  max_reads = -1
+
   batch_duration = np.zeros((batch_size,16)).astype(np.float32)
   batch_tail = np.zeros(batch_size).astype(np.float32)
   batch_input = np.zeros((batch_size,PARAMS.seg_length,1)).astype(np.float32)-100
@@ -131,30 +168,41 @@ def main(args):
   finished_id = []
   bases_dict = {}
   total_bases = 0
+
   lock = threading.Lock()
   threads = []
+
   for i in range(10):
     threads.append(threading.Thread())
+
   for thre in threads:
     thre.start()
-    out_fn = PARAMS.name+'.fasta'
-    out_fn = PARAMS.output+out_fn
-    f_output = open(out_fn,'w')
+
   for one_fast5 in os.listdir(PARAMS.fast5_path):
+
     if '.fast5' not in one_fast5 and '.f5' not in one_fast5:
       continue
-    f = h5py.File(PARAMS.fast5_path+one_fast5,'r')    
+    f = h5py.File(os.path.join(PARAMS.fast5_path,one_fast5),'r')
+
+    print(f"Basecalling  {one_fast5}")
+
+    out_fn = os.path.join(PARAMS.output, one_fast5.replace('.fast5', '.fasta').replace('.f5', '.fasta'))#PARAMS.output + one_fast5 + '.fasta'
+
+    if os.path.exists(out_fn):
+      print(f"Skipping {one_fast5}, output file already exists: {out_fn}")
+      continue
+
+    f_output = open(out_fn,'w')
+
     if 'unet' in PARAMS.tf_weights_path:
       myNN = Model_UNET(kmer=PARAMS.K)
     else:
       myNN = Model_RESBi(kmer=PARAMS.K)
     test = myNN(np.random.rand(1,4096,1).astype(np.float32))
     myNN.load_weights(PARAMS.tf_weights_path)
-    tf_weights_name = PARAMS.name
-    print('loaded tf weights at'+PARAMS.tf_weights_path)
+    print('loaded tf weights at '+PARAMS.tf_weights_path)
     count = 0
     nodes = iter(f.items())
-    pbar = tqdm(total=max_reads)
     start = time.time()
     '''
     l_duration = np.zeros(16,dtype=np.float32)
@@ -168,44 +216,69 @@ def main(args):
     cpu_t = threading.Thread()
     cpu_t.start()
     tf_trans = tf.constant(transition_probability)
-    for node_name, node in f.items():
-      pbar.update(1)
-      bases_dict[node_name] = []
-      norm_signals = prepro_signal(node['Raw']['Signal'][:]) # no quantized signal
-      nowt = time.time()
-      ll_prob = estimate_duration(norm_signals)
-      l_duration[:15] = ll_prob[:15]
-      l_tail = ll_prob[16]/ll_prob[15]
-      l_duration[-1] = ll_prob[15]/(1-l_tail)
-      final_n = int(norm_signals.shape[0]//stride)+1 # we take whatever is at last
-      for seg_i in range(final_n):
-        batch_id.append(node_name)
-        batch_seg_i = len(batch_id)-1
-        batch_duration[batch_seg_i,:] = l_duration[:]
-        batch_tail[batch_seg_i] = l_tail
-        if seg_i*stride+seg_length > norm_signals.shape[0]:
-          sig_seg_len = norm_signals.shape[0]-seg_i*stride
-          batch_input[batch_seg_i,:sig_seg_len,0] = norm_signals[seg_i*stride:]# whatever is at last
-        else:
-          batch_input[batch_seg_i,:,0] = norm_signals[seg_i*stride:seg_i*stride+seg_length]
-        if len(batch_id)==batch_size:
-          Px = myNN(batch_input)
-          output = dnaseq_beam(Px+1e-5, tf.Variable(batch_duration), tf.Variable(batch_tail),tf_trans,number_of_beams=PARAMS.beam)
-          for thre_i in range(len(threads)):
-            if not threads[thre_i].is_alive():
-              threads[thre_i] = threading.Thread(target=finish_fasta,args=(output.numpy(),batch_id[:],finished_id[:],f_output,assembler_percent,lock))
-              threads[thre_i].start()
-              break
-          alive_T = 0
-          for thre in threads:
-            if thre.is_alive():
-              alive_T += 1
-          count += len(finished_id)
-          if count%100==0:
-            #tqdm.write('basecalling speed '+str(total_bases/(time.time()-start))+' bases/sec')
-            total_bases = 0
-            start=time.time()
-          finished_id = []
-          batch_id = []
-          batch_input[:] = -100
-      finished_id.append(node_name)
+
+    #for node_name, node in f.items():
+    f5_file = os.path.join(PARAMS.fast5_path, one_fast5)
+
+    with get_fast5_file(f5_file) as f5:
+      reads_list = f5.get_reads()
+      max_reads = sum(1 for _ in reads_list)
+
+    pbar = tqdm(total=max_reads)
+
+    with get_fast5_file(f5_file) as f5:
+      for ir, read in enumerate(f5.get_reads()):
+        pbar.update(1)
+        bases_dict[read.read_id] = []
+        raw_data = read.get_raw_data()
+        norm_signals = prepro_signal(raw_data) # no quantized signal#prepro_signal(node['Raw']['Signal'][:]) # no quantized signal
+        nowt = time.time()
+
+        ll_prob = estimate_duration(norm_signals)
+        l_duration[:15] = ll_prob[:15]
+        l_tail = ll_prob[16]/ll_prob[15]
+        l_duration[-1] = ll_prob[15]/(1-l_tail)
+
+        final_n = int(norm_signals.shape[0]//stride) + 1 # we take whatever is at last
+
+        for seg_i in range(final_n):
+          batch_id.append(read.read_id)
+          batch_seg_i = len(batch_id)-1
+          batch_duration[batch_seg_i,:] = l_duration[:]
+          batch_tail[batch_seg_i] = l_tail
+          if seg_i*stride+seg_length > norm_signals.shape[0]:
+            sig_seg_len = norm_signals.shape[0]-seg_i*stride
+            batch_input[batch_seg_i,:sig_seg_len,0] = norm_signals[seg_i*stride:]# whatever is at last
+          else:
+            batch_input[batch_seg_i,:,0] = norm_signals[seg_i*stride:seg_i*stride+seg_length]
+
+          if len(batch_id) == batch_size:
+            Px = myNN(batch_input)
+            output = dnaseq_beam(Px+1e-5, tf.Variable(batch_duration), tf.Variable(batch_tail),tf_trans,number_of_beams=PARAMS.beam)
+
+            for thre_i in range(len(threads)):
+              if not threads[thre_i].is_alive():
+                threads[thre_i] = threading.Thread(target=finish_fasta,args=(output.numpy(),batch_id[:],finished_id[:],f_output,assembler_percent,lock))
+                threads[thre_i].start()
+                break
+            alive_T = 0
+            for thre in threads:
+              if thre.is_alive():
+                alive_T += 1
+            count += len(finished_id)
+            if count%100==0:
+              #tqdm.write('basecalling speed '+str(total_bases/(time.time()-start))+' bases/sec')
+              total_bases = 0
+              start=time.time()
+            finished_id = []
+            batch_id = []
+            batch_input[:] = -100
+        finished_id.append(read.read_id)
+    
+    if len(finished_id) != 0:
+      for thre_i in range(len(threads)):
+        if not threads[thre_i].is_alive():
+          threads[thre_i] = threading.Thread(target=finish_fasta_l,args=(finished_id[:],f_output,assembler_percent,lock))
+          threads[thre_i].start()
+          break
+      finished_id = []
