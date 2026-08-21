@@ -1,7 +1,7 @@
 # Lokatt: PrimerSeeker and Synde
 
 - Forked from [lokatt](https://github.com/chunxxc/lokatt) by Xu et al. based on [1]
-- Presents the Lokatt-based implementations of two new algorithms based on the work `SynDe: Syndrome--guided Decoding of Raw Nanopore Reads` [Arxiv: ]
+- Presents the Lokatt-based implementations of two new algorithms based on the work `SynDe: Syndrome--guided Decoding of Raw Nanopore Reads` [Arxiv version](https://arxiv.org/abs/2604.01054)
 - The `my-extension` branch of this repository includes these our novel algorithms PrimerSeeker and Synde.
     - PrimerSeeker: a dedicated algorithm that locates the start of a primer in the raw read
     - Synde: a solution for basecaller-decoder integration that performs convolutional decoding by performing a constrained beam search -  one that exploits the syndrome trellis representation of the concerned convolutional code. Its main advantage is that its complexity is independent of the memory of the convolutional code.
